@@ -232,6 +232,8 @@ for model_path in "${models[@]}"; do
                 EVAL_FILE="${benchmark_dir}/evaluation_${variant}.txt"
                 
                 clean_script="$TEXT_TO_SQL_DIR/clean_predictions.py"
+                # In this repository the cleaner sits one folder above the benchmark scripts.
+                [ -f "$clean_script" ] || clean_script="$TEXT_TO_SQL_DIR/../clean_predictions.py"
                 if [ -f "$clean_script" ]; then
                     temp_clean="/tmp/clean_$$.py"
                     cp "$clean_script" "$temp_clean"
