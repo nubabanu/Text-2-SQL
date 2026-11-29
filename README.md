@@ -2,6 +2,10 @@
 
 Can open language models that fit on one GPU turn a clinician's question into correct SQL on hospital data, and which techniques really help? This is the code of my bachelor thesis at Philipps-Universität Marburg (submitted 14 November 2025).
 
+As reported in the thesis, the best one, Arctic-Text2SQL-R1 7B in f16, reached 33.14 % Execution F1 on the 1,163 questions of the EHRSQL 2024 shared task (MIMIC-IV demo). Its 4-bit version lost 1.33 points, fine-tuning moved the best score by less than one point, and OmniSQL 14B stayed below its 7B version. The full table is under [Results at a glance](#results-at-a-glance).
+
+To reproduce: `bash run_all_models_all_benchmarks_all_prompts.sh` on one NVIDIA A10 (23 GB), after building the database and the evaluator as described under [Running it](#running-it).
+
 ## Results at a glance
 
 - **Benchmark:** 1,163 questions of the EHRSQL 2024 shared task on the MIMIC-IV demo database. 232 of them have no answer in the data.
@@ -115,3 +119,7 @@ Everything ran on one NVIDIA A10 GPU with 23 GB of memory.
 ## Thesis
 
 "Text-to-SQL Translation for Medical Database Queries", bachelor thesis, Philipps-Universität Marburg, 14 November 2025. Supervisors: Prof. Dr. Thorsten Papenbrock and Prof. Dr. Elmar Tischhauser.
+
+## Licence
+
+The code is MIT, see [LICENSE](LICENSE). The questions and queries in `evaluation_data/` and `train_data/` come from the [EHRSQL 2024 shared task](https://github.com/glee4810/ehrsql-2024) (CC BY 4.0), built on the MIMIC-IV demo database (Open Data Commons ODbL v1.0), and keep those licences.
