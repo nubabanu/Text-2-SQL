@@ -1,0 +1,137 @@
+[project]
+name = "ehr-text2sql"
+version = "0.2.0"
+description = "Evaluation, retrieval, QLoRA fine-tuning, and error analysis for EHRSQL 2024 on MIMIC-IV demo."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "requests>=2.31",
+    "sqlglot>=25.0",
+    "sqlparse>=0.5",
+]
+
+[project.optional-dependencies]
+embeddings = [
+    "matplotlib>=3.8",
+    "scikit-learn>=1.4",
+    "sentence-transformers>=3.0",
+]
+finetune = [
+    "bitsandbytes>=0.43",
+    "datasets>=2.19",
+    "peft>=0.11",
+    "torch>=2.2",
+    "transformers>=4.41",
+    "trl>=0.8",
+]
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.1",
+    "mypy>=1.11",
+    "pytest>=8.2",
+    "ruff>=0.6",
+    "types-requests>=2.31",
+    "vulture>=2.11",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["scripts"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C90", "PL", "RUF"]
+ignore = [
+    "E501",
+    "I001",
+    "PLC0415",
+    "PLR0912",
+    "PLR0913",
+    "PLR0915",
+    "PLR2004",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["scripts", "tests"]
+
+[[tool.mypy.overrides]]
+module = [
+    "datasets.*",
+    "jsonlines.*",
+    "matplotlib.*",
+    "peft.*",
+    "sentence_transformers.*",
+    "sklearn.*",
+    "sqlglot.*",
+    "sqlparse.*",
+    "torch.*",
+    "tqdm.*",
+    "transformers.*",
+    "trl.*",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "prompts",
+    "rag_components",
+    "rag_components_vector_based",
+    "rag_components_with_schema_pruning",
+    "run_benchmark_rag_few_shot_similar",
+]
+ignore_missing_imports = true
+
+[tool.vulture]
+paths = ["scripts", "tests"]
+min_confidence = 80
+
+[tool.importlinter]
+root_packages = ["scripts"]
+
+[[tool.importlinter.contracts]]
+name = "Prompt and retrieval helpers never import benchmark runner scripts"
+type = "forbidden"
+source_modules = [
+    "scripts.benchmarks.prompts",
+    "scripts.benchmarks.rag_components",
+    "scripts.benchmarks.rag_components_with_schema_pruning",
+    "scripts.benchmarks.rag_components_vector_based",
+]
+forbidden_modules = [
+    "scripts.benchmarks.run_benchmark",
+    "scripts.benchmarks.run_benchmark_rag",
+    "scripts.benchmarks.run_benchmark_rag_with_schema_pruning",
+    "scripts.benchmarks.run_benchmark_rag_zero_shot_vector",
+    "scripts.benchmarks.run_benchmark_rag_few_shot_random",
+    "scripts.benchmarks.run_benchmark_rag_few_shot_similar",
+    "scripts.benchmarks.run_benchmark_rag_few_shot_similar_vector",
+]
+
+[[tool.importlinter.contracts]]
+name = "Offline evaluation utilities stay independent of benchmark runners"
+type = "independence"
+modules = [
+    "scripts.clean_predictions",
+    "scripts.error_analysis",
+    "scripts.classify_questions_difficulty",
+    "scripts.validate_ground_truth",
+    "scripts.check_data_leakage",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -98,17 +98,24 @@ Fine-tuning is QLoRA: the base model is loaded in 4-bit (NF4), LoRA rank 8, alph
 
 ## Running it
 
-This is the code as it ran for the thesis on a university server, so the run script expects that server's folder layout.
-
 1. **Database.** The MIMIC-IV demo database is not included. Build `mimic_iv.sqlite` with the preprocessing scripts of the [EHRSQL 2024 repository](https://github.com/glee4810/ehrsql-2024) and put it into `evaluation_data/`.
 2. **Evaluator.** The scores come from `evaluate.py` of the EHRSQL repository. Clone it and create its environment with `conda env create -f ehrsql_eval.yml`.
-3. **Models.** Convert the models to GGUF with llama.cpp and put the files into one models folder. The run script starts `llama-server` for each file by itself (context 4096, port 8081).
-4. **Paths.** Set the variables at the top of `run_all_models_all_benchmarks_all_prompts.sh`: the project folder, the models folder, llama.cpp, the EHRSQL checkout, the folder with the benchmark scripts, and the Python environment.
+3. **Models.** Convert the models to GGUF with llama.cpp and put the files into `models/`. The run script starts `llama-server` for each file by itself (context 4096, port 8081).
+4. **Paths.** `run_all_models_all_benchmarks_all_prompts.sh` defaults all paths relative to the repository root; override `MODELS_DIR`, `LLAMA_CPP_PATH`, `EHRSQL_EVAL_SCRIPT`, `CONDA_BASE_PATH`, or `SERVER_PORT` via environment variables when needed.
 5. **Run.** `bash run_all_models_all_benchmarks_all_prompts.sh` goes through every model, strategy and prompt variant and writes one `evaluation_<prompt>.txt` per combination into `evaluation_results/`.
 
-A single strategy can also be run by hand: start `llama-server` on port 8081 and run one script from `scripts/benchmarks/`, for example `python scripts/benchmarks/run_benchmark.py`.
+A single strategy can also be run by hand: start `llama-server` on port 8081 and run one script from `scripts/benchmarks/`, for example `python scripts/benchmarks/run_benchmark.py --prompt-variant baseline`.
 
 Everything ran on one NVIDIA A10 GPU with 23 GB of memory.
+
+## Post-thesis maintenance
+
+The tables above report the exact November 2025 thesis runs unchanged. Subsequent maintenance cleaned up the scripts for standalone use without re-running the GPU sweep:
+
+- Removed machine-specific paths and added CLI flags (`--prompt-variant`, `--prediction-file`, `--server-url`, `--temperature 0.0`) across `scripts/benchmarks/` and `scripts/`, replacing in-place `sed` template edits in `run_all_models_all_benchmarks_all_prompts.sh`.
+- Centralised prompt rendering and stop sequences in `scripts/benchmarks/prompts.py` so `chain_of_thought` no longer halts on bare `###` before reaching `### SQL:`, and aligned the two `*_vector.py` runners with the table description above so they send the embedding-pruned schema rather than appending the full schema underneath.
+- Made `SentenceTransformer` loading lazy and cached schema and training-question embeddings outside the 1,163-question loop.
+- Made leaf error counts in `scripts/error_analysis.py` strictly disjoint (`syntax_hallucinated_column`, `syntax_hallucinated_table`, `syntax_malformed`, `syntax_other`) so syntax errors are not counted twice in the summary denominator.
 
 ## Limits
 

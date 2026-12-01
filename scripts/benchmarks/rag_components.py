@@ -1,46 +1,51 @@
-
-import sqlite3
 import json
 import random
+import sqlite3
+
 
 def get_dynamic_schema(db_path: str) -> str:
-   
     try:
         conn = sqlite3.connect(db_path)
-        cursor = conn.cursor()
-        cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
-        tables = cursor.fetchall()
-        
-        schema_statements = []
-        for table in tables:
-            table_name = table[0]
-            cursor.execute(f"SELECT sql FROM sqlite_master WHERE type='table' AND name='{table_name}';")
-            create_statement = cursor.fetchone()[0]
-            schema_statements.append(create_statement)
-            
-        conn.close()
+        try:
+            cursor = conn.cursor()
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
+            tables = cursor.fetchall()
+
+            schema_statements: list[str] = []
+            for (table_name,) in tables:
+                cursor.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name=?;",
+                    (table_name,),
+                )
+                row = cursor.fetchone()
+                if row and row[0]:
+                    schema_statements.append(row[0])
+        finally:
+            conn.close()
+
         print(f"Dynamically retrieved schema for {len(tables)} tables.")
-        return "\\n\\n".join(schema_statements)
-    except Exception as e:
-        print(f"Failed to retrieve dynamic schema: {e}")
+        return "\n\n".join(schema_statements)
+    except Exception as exc:
+        print(f"Failed to retrieve dynamic schema: {exc}")
         return ""
+
 
 def get_few_shot_examples(examples_path: str, k: int = 3) -> str:
-
     try:
-        with open(examples_path, 'r', encoding='utf-8') as f:
-            examples = json.load(f)
-        
+        with open(examples_path, encoding="utf-8") as handle:
+            examples = json.load(handle)
+
         k = min(k, len(examples))
         selected_examples = random.sample(examples, k)
-        
-        formatted_examples = ""
-        for ex in selected_examples:
-            formatted_examples += f"Question: {ex['question']}\\nSQL: {ex['query']}\\n\\n"
-        
-        print(f" Loaded {k} few-shot examples.")
-        return formatted_examples
-    except Exception as e:
-        print(f" ERROR: Could not load few-shot examples from '{examples_path}': {e}")
-        return ""
 
+        formatted_examples = [
+            f"Question: {ex['question']}\nSQL: {ex['query']}"
+            for ex in selected_examples
+            if ex.get("question") and ex.get("query")
+        ]
+
+        print(f"Loaded {len(formatted_examples)} few-shot examples.")
+        return "\n\n".join(formatted_examples)
+    except Exception as exc:
+        print(f"ERROR: Could not load few-shot examples from '{examples_path}': {exc}")
+        return ""
