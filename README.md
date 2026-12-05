@@ -130,3 +130,5 @@ The tables above report the exact November 2025 thesis runs unchanged. Subsequen
 ## Licence
 
 The code is MIT, see [LICENSE](LICENSE). The questions and queries in `evaluation_data/` and `train_data/` come from the [EHRSQL 2024 shared task](https://github.com/glee4810/ehrsql-2024) (CC BY 4.0), built on the MIMIC-IV demo database (Open Data Commons ODbL v1.0), and keep those licences.
+
+**Author:** [Zuhal Karadavut (Zuhal Sicim · @zuhalsicim)](https://zuhalsicimkaradavut.com)
