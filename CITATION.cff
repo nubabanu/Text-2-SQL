@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this software or thesis experiments, please cite it as below."
+title: "LLM Quantization and Text-to-SQL on Clinical Data (MIMIC-IV)"
+type: software
+authors:
+  - family-names: "Karadavut"
+    given-names: "Zuhal Sicim"
+    orcid: "https://orcid.org/0009-0008-0228-3282"
+repository-code: "https://github.com/zuhalsicim/Text-2-SQL"
+url: "https://zuhalsicimkaradavut.com"
+abstract: "B.Sc. thesis experiments at Philipps-Universitaet Marburg evaluating QLoRA fine-tuning and llama.cpp quantization of open 7B-15B language models on 1,163 executed MIMIC-IV clinical SQL queries."
+keywords:
+  - text-to-sql
+  - quantization
+  - qlora
+  - mimic-iv
+  - clinical-nlp
+date-released: 2025-08-31
