@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Zuhal Karadavut
 
 """The opening must carry the precision difference and the rerun spread, and the 4-bit gap must fit inside it."""
