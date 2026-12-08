@@ -385,3 +385,9 @@ def test_prompts_variants_render_and_choose_stop_tokens() -> None:
             assert "### Question:" in stops
         else:
             assert "###" in stops
+
+
+def test_duplicate_counts_must_match() -> None:
+    analyzer = ErrorAnalyzer.__new__(ErrorAnalyzer)
+    assert analyzer._compare_results([(1,), (1,), (2,)], [(1,), (2,), (2,)]) is False
+    assert analyzer._compare_results([(2,), (1,)], [(1,), (2,)]) is True
