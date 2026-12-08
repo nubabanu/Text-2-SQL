@@ -8,7 +8,7 @@ import json
 import os
 import re
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -242,7 +242,9 @@ class ErrorAnalyzer:
             return True
 
         try:
-            return set(map(tuple, pred_result)) == set(map(tuple, gt_result))
+            # Same rows, including repeats. Order still does not count: a query
+            # with no outer ORDER BY does not promise one.
+            return Counter(map(tuple, pred_result)) == Counter(map(tuple, gt_result))
         except (TypeError, ValueError):
             return False
 
