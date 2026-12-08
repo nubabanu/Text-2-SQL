@@ -2,34 +2,93 @@
 # Copyright (c) 2026 Zuhal Karadavut
 
 import argparse
+from collections.abc import Iterator
 import json
 import re
 from pathlib import Path
 
 FENCE_SQL_RE = re.compile(r"```(?:[a-zA-Z0-9_-]+)?\s*(.*?)\s*```", re.DOTALL)
 CTE_HEAD_RE = re.compile(
-    r"\bwith\s+(?:recursive\s+)?(?:\w+|\"[^\"]+\"|'[^']+'|`[^`]+`|\[[^\]]+\])\s*(?:\([^)]*\)\s*)?as\s*\(",
+    r"\bwith\s+(?:recursive\s+)?(?:\w+|\"[^\"]+\"|'[^']+'|`[^`]+`|\[[^\]]+\])"
+    r"\s*(?:\([^)]*\)\s*)?as(?:\s+(?:not\s+)?materialized)?\s*\(",
     re.IGNORECASE,
 )
-QUERY_START_RE = re.compile(
-    r"\b(?:with\s+(?:recursive\s+)?(?:\w+|\"[^\"]+\"|'[^']+'|`[^`]+`|\[[^\]]+\])\s*(?:\([^)]*\)\s*)?as\s*\(|select\b)",
-    re.IGNORECASE,
+SQL_TOKEN_RE = re.compile(
+    r"--[^\n]*"
+    r"|/\*.*?\*/"
+    r"|(?<![A-Za-z0-9_])'(?:''|[^'])*'"
+    r'|"(?:""|[^"])*"'
+    r"|`[^`]*`"
+    r"|[();]"
+    r"|\b[A-Za-z_][A-Za-z0-9_]*\b",
+    re.DOTALL,
 )
+SET_OP_KEYWORDS = frozenset({"union", "intersect", "except"})
+SET_OP_MODIFIERS = frozenset({"all", "distinct"})
+
+
+def _iter_significant_tokens(text: str) -> Iterator[tuple[int, str]]:
+    """Yield ``(start, token)`` for SQL tokens outside comments and quoted literals."""
+    for match in SQL_TOKEN_RE.finditer(text):
+        token = match.group(0)
+        if token.startswith(("--", "/*")) or token[0] in ("'", '"', "`"):
+            continue
+        yield match.start(), token
+
+
+def _find_outermost_query_start(text: str) -> int | None:
+    """Return the character offset of the outermost start of the final SQL statement."""
+    current_start: int | None = None
+    paren_depth = 0
+    in_cte = False
+    expect_set_op_rhs = False
+    skip_until = 0
+
+    for start, token in _iter_significant_tokens(text):
+        if start < skip_until:
+            continue
+        if token == "(":
+            if current_start is not None:
+                paren_depth += 1
+            expect_set_op_rhs = False
+            continue
+        if token == ")":
+            paren_depth = max(0, paren_depth - 1)
+            expect_set_op_rhs = False
+            continue
+        if token == ";":
+            if paren_depth == 0:
+                in_cte = False
+                expect_set_op_rhs = False
+            continue
+        if paren_depth > 0:
+            continue
+
+        word = token.lower()
+        if word == "with" and (cte_match := CTE_HEAD_RE.match(text, start)) is not None:
+            current_start = start
+            in_cte = True
+            expect_set_op_rhs = False
+            paren_depth = 1
+            skip_until = cte_match.end()
+        elif word == "select":
+            if current_start is None or not (in_cte or expect_set_op_rhs):
+                current_start = start
+            in_cte = False
+            expect_set_op_rhs = False
+        elif current_start is not None and word in SET_OP_KEYWORDS:
+            expect_set_op_rhs = True
+        elif not (expect_set_op_rhs and word in SET_OP_MODIFIERS):
+            expect_set_op_rhs = False
+
+    return current_start
 
 
 def _slice_from_query_start(text: str) -> str:
-    matches = list(QUERY_START_RE.finditer(text))
-    if not matches:
+    start = _find_outermost_query_start(text)
+    if start is None:
         return ""
-
-    cte_matches = list(CTE_HEAD_RE.finditer(text))
-    if cte_matches:
-        last_cte = cte_matches[-1]
-        between = text[last_cte.start() : matches[-1].start()]
-        if ";" not in between:
-            return text[last_cte.start() :].split("```", 1)[0].strip()
-
-    return text[matches[-1].start() :].split("```", 1)[0].strip()
+    return text[start:].split("```", 1)[0].strip()
 
 
 def extract_sql_cleverly(raw_text: str) -> str:
