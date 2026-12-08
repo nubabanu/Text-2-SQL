@@ -22,18 +22,18 @@ try:
     import sqlglot as _sqlglot
 
     sqlglot = _sqlglot
-except Exception:
+except ImportError:
     sqlglot = None
 
 try:
     from sentence_transformers import SentenceTransformer
-except Exception:
+except ImportError:
     SentenceTransformer = None
 
 try:
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.metrics.pairwise import cosine_similarity
-except Exception:
+except ImportError:
     TfidfVectorizer = None
     cosine_similarity = None
 
@@ -121,7 +121,7 @@ def canonicalize_sql_ast(sql: str) -> str | None:
     try:
         expr = sqlglot.parse_one(sql, read="sqlite")
         return str(expr.sql(dialect="sqlite", pretty=False))
-    except Exception:
+    except sqlglot.errors.SqlglotError:
         return None
 
 
@@ -131,7 +131,7 @@ def extract_tables_with_sqlglot(sql: str) -> list[str]:
     try:
         expr = sqlglot.parse_one(sql, read="sqlite")
         return sorted({t.sql() for t in expr.find_all(sqlglot.expressions.Table)})
-    except Exception:
+    except sqlglot.errors.SqlglotError:
         return []
 
 

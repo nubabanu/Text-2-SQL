@@ -145,6 +145,12 @@ def get_pruned_schema_vector(
             print(f"Selected: {', '.join(similarity_info)}")
 
         return "\n\n".join(pruned_statements)
-    except Exception as exc:
+    except (OSError, RuntimeError, ValueError, TypeError, ImportError) as exc:
         print(f"Failed to retrieve pruned schema: {exc}")
         return ""
+
+
+def select_vector_schema(schema_sql: str, question: str) -> str:
+    """Pruned schema, or the full schema when pruning returns nothing."""
+    pruned = get_pruned_schema_vector(schema_sql, question)
+    return pruned if pruned else schema_sql

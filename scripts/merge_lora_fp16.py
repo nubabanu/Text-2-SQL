@@ -26,6 +26,8 @@ def main() -> None:
     )
     tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL_NAME, trust_remote_code=True)
     tokenizer.pad_token = tokenizer.eos_token
+    if tokenizer.pad_token is None:
+        raise RuntimeError("tokenizer has no pad token")
 
     model_with_adapter = PeftModel.from_pretrained(base_model, LORA_ADAPTER_PATH)
     merged_model = model_with_adapter.merge_and_unload()

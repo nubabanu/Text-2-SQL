@@ -26,6 +26,6 @@ def get_pruned_schema(schema_sql: str, question: str) -> str:
                 pruned_statements.append(stmt)
         print(f"Pruned schema contains {len(pruned_statements)} tables for question: {question}")
         return "\n\n".join(pruned_statements)
-    except Exception as exc:
+    except (re.error, TypeError, ValueError) as exc:
         print(f"Failed to retrieve pruned schema: {exc}")
         return ""

@@ -237,6 +237,31 @@ def test_error_analyzer_counts_disjoint_syntax_leaves(tmp_path: Path) -> None:
     assert "Syntax errors:                      3 ( 50.0%)" in report
 
 
+def test_ground_truth_failure_is_execution_error(tmp_path: Path) -> None:
+    db_path = tmp_path / "mini.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(SAMPLE_SCHEMA)
+    conn.commit()
+    conn.close()
+
+    gt_path = tmp_path / "gt.json"
+    gt_path.write_text(
+        json.dumps([{"id": "q1", "question": "Broken?", "query": "SELECT missing FROM patients;"}]),
+        encoding="utf-8",
+    )
+    pred_path = tmp_path / "pred.json"
+    pred_path.write_text(
+        json.dumps({"q1": "SELECT subject_id FROM patients;"}),
+        encoding="utf-8",
+    )
+
+    analyzer = ErrorAnalyzer(str(db_path), str(gt_path), str(pred_path))
+    analyzer.load_data()
+    analyzer.analyze()
+    assert analyzer.statistics["execution_error"] == 1
+    assert "execution_timeout" not in analyzer.statistics
+
+
 def test_validate_ground_truth_queries_executes_readonly(tmp_path: Path) -> None:
     db_path = tmp_path / "gt.sqlite"
     conn = sqlite3.connect(db_path)

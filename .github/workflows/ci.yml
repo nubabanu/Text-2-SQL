@@ -30,6 +30,12 @@ jobs:
         run: uv run mypy
       - name: Dead code
         run: uv run vulture
+      - name: Duplicated code
+        run: |
+          uv pip install pylint==3.3.7
+          # A prompt that ends on its own """ line makes the default checker
+          # treat every following line as a docstring, hiding the copied mains.
+          uv run pylint --ignore-docstrings=n --recursive=y --disable=all --enable=duplicate-code --fail-on=R0801 --min-similarity-lines=8 scripts
       - name: Module boundaries
         run: uv run lint-imports
       - name: Unit tests
