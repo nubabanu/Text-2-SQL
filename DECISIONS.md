@@ -3,7 +3,7 @@
 ## 1. Official EHRSQL Execution F1 Kept Untouched; Error Taxonomy Separated
 
 - **Context:** EHRSQL 2024 includes 232 unanswerable clinical questions (`query == "null"`) alongside 931 answerable SQL queries. Headline model scores must remain directly comparable to the shared-task leaderboard.
-- **Decision:** All reported Execution F1 scores in `README.md` come strictly from the unmodified official EHRSQL `evaluate.py`. Diagnostic breakdown (`scripts/error_analysis.py`) runs separately on answerable queries using strictly disjoint leaf categories (`correct`, `semantic_error`, `syntax_hallucinated_column`, `syntax_hallucinated_table`, `syntax_malformed`, `syntax_other`, `no_output`, `error_message`, `query_too_long`, `execution_timeout`, `execution_error`) so category counts sum to the exact evaluated sample size.
+- **Decision:** All reported Execution F1 scores in `README.md` come strictly from the unmodified official EHRSQL `evaluate.py`. Diagnostic breakdown (`scripts/error_analysis.py`) runs separately on answerable queries using strictly disjoint leaf categories (`correct`, `semantic_error`, `syntax_hallucinated_column`, `syntax_hallucinated_table`, `syntax_malformed`, `syntax_other`, `no_output`, `error_message`, `query_too_long`, `execution_error`) so category counts sum to the exact evaluated sample size. There is no query timeout. A ground-truth SQLite error is `execution_error`, and so is a prediction whose statement before the answer fails.
 
 ## 2. Prompt Rendering and Stop-Token Selection (`scripts/benchmarks/prompts.py`)
 
