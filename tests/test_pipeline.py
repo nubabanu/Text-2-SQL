@@ -287,6 +287,68 @@ def test_ground_truth_failure_is_execution_error(tmp_path: Path) -> None:
     assert "execution_timeout" not in analyzer.statistics
 
 
+def test_prefix_sql_splitting_lazy_errors_surrogates_and_transactions(tmp_path: Path) -> None:
+    db_path = tmp_path / "mini.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(SAMPLE_SCHEMA)
+    conn.commit()
+    conn.close()
+
+    overflow_prefix = (
+        "WITH vals(x) AS (VALUES (1), (-9223372036854775808)) SELECT abs(x) FROM vals; SELECT 1;"
+    )
+    gt_path = tmp_path / "gt.json"
+    gt_path.write_text(
+        json.dumps(
+            [
+                {"id": "q_quoted", "question": "Quoted semi", "query": "SELECT 1;"},
+                {"id": "q_comment", "question": "Comment semi", "query": "SELECT 1;"},
+                {"id": "q_overflow", "question": "Lazy overflow", "query": "SELECT 1;"},
+                {"id": "q_gold_overflow", "question": "Gold lazy overflow", "query": overflow_prefix},
+                {"id": "q_surrogate", "question": "Lone surrogate", "query": "SELECT 1;"},
+                {"id": "q_tx_fail", "question": "Failed txn", "query": "SELECT 1;"},
+                {"id": "q_tx_next", "question": "Next txn", "query": "SELECT 1;"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pred_path = tmp_path / "pred.json"
+    pred_path.write_text(
+        json.dumps(
+            {
+                "q_quoted": "SELECT 'a;b', 'it''s;ok', \"c;d\"; SELECT 1;",
+                "q_comment": "SELECT 1 -- semi;here\n; SELECT /* block;semi */ 1; -- trailing",
+                "q_overflow": overflow_prefix,
+                "q_gold_overflow": "SELECT 1;",
+                "q_surrogate": "SELECT '\ud800'; SELECT 1;",
+                "q_tx_fail": "BEGIN; SELECT missing FROM patients; ROLLBACK; SELECT 1;",
+                "q_tx_next": "BEGIN; SELECT 1; ROLLBACK; SELECT 1;",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    analyzer = ErrorAnalyzer(str(db_path), str(gt_path), str(pred_path))
+    analyzer.load_data()
+    analyzer.analyze()
+    analyzer.close()
+
+    assert analyzer.statistics["correct"] == 3
+    assert analyzer.statistics["execution_error"] == 4
+    assert sum(analyzer.statistics.values()) == 7
+    assert {item["query_id"] for item in analyzer.errors["correct"]} == {
+        "q_quoted",
+        "q_comment",
+        "q_tx_next",
+    }
+    assert {item["query_id"] for item in analyzer.errors["execution_error"]} == {
+        "q_overflow",
+        "q_gold_overflow",
+        "q_surrogate",
+        "q_tx_fail",
+    }
+
+
 def test_validate_ground_truth_queries_executes_readonly(tmp_path: Path) -> None:
     db_path = tmp_path / "gt.sqlite"
     conn = sqlite3.connect(db_path)

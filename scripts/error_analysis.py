@@ -36,6 +36,62 @@ SYNTAX_LEAF_CATEGORIES = (
 )
 
 
+def _advance_quoted(sql: str, pos: int, quote: str) -> int:
+    """Return the index just past a quoted literal or identifier starting at ``pos``."""
+    end_char = "]" if quote == "[" else quote
+    length = len(sql)
+    pos += 1
+    while pos < length:
+        if sql[pos] == end_char:
+            if end_char != "]" and pos + 1 < length and sql[pos + 1] == end_char:
+                pos += 2
+                continue
+            return pos + 1
+        pos += 1
+    return length
+
+
+def _split_sql_statements(sql: str) -> list[str]:
+    """Split SQL text on semicolons outside quotes and comments."""
+    statements: list[str] = []
+    start = 0
+    pos = 0
+    length = len(sql)
+    has_code = False
+
+    while pos < length:
+        ch = sql[pos]
+        if ch in ("'", '"', "`", "["):
+            has_code = True
+            pos = _advance_quoted(sql, pos, ch)
+        elif ch == "-" and pos + 1 < length and sql[pos + 1] == "-":
+            newline = sql.find("\n", pos + 2)
+            pos = length if newline == -1 else newline + 1
+        elif ch == "/" and pos + 1 < length and sql[pos + 1] == "*":
+            close = sql.find("*/", pos + 2)
+            if close == -1:
+                has_code = True
+                pos = length
+            else:
+                pos = close + 2
+        elif ch == ";":
+            chunk = sql[start:pos].strip()
+            if chunk and has_code:
+                statements.append(chunk)
+            pos += 1
+            start = pos
+            has_code = False
+        else:
+            if not ch.isspace():
+                has_code = True
+            pos += 1
+
+    tail = sql[start:].strip()
+    if tail and has_code:
+        statements.append(tail)
+    return statements
+
+
 class ErrorAnalyzer:
     def __init__(self, db_path: str, ground_truth_path: str, prediction_path: str) -> None:
         self.db_path = db_path
@@ -111,6 +167,10 @@ class ErrorAnalyzer:
         if matching == len(self.ground_truth):
             print("  All ground truth queries have predictions")
 
+    def _recover_transaction(self) -> None:
+        if self.conn.in_transaction:
+            self.conn.rollback()
+
     def _execute_query_safely(self, query: str) -> list[tuple[Any, ...]]:
         """Run ground truth and return the last statement's rows.
 
@@ -118,14 +178,20 @@ class ErrorAnalyzer:
         This connection sets only a lock wait (``busy_timeout``). It does not set a
         query timeout, and this method does not return None.
         """
-        statements = [s.strip() for s in query.strip().split(";") if s.strip()]
+        statements = _split_sql_statements(query)
         if not statements:
             raise sqlite3.Error("empty query")
 
-        for stmt in statements[:-1]:
-            self.cursor.execute(stmt)
+        try:
+            for stmt in statements[:-1]:
+                cur = self.cursor.execute(stmt)
+                for _ in cur:
+                    pass
 
-        return self.cursor.execute(statements[-1]).fetchall()
+            return self.cursor.execute(statements[-1]).fetchall()
+        except (sqlite3.Error, TypeError, ValueError, MemoryError):
+            self._recover_transaction()
+            raise
 
     def _prefix_failed(self, statements: list[str]) -> bool:
         """True when a statement before the answer is rejected by SQLite.
@@ -135,8 +201,11 @@ class ErrorAnalyzer:
         """
         for stmt in statements:
             try:
-                self.cursor.execute(stmt)
+                cur = self.cursor.execute(stmt)
+                for _ in cur:
+                    pass
             except sqlite3.Error:
+                self._recover_transaction()
                 return True
         return False
 
@@ -201,34 +270,37 @@ class ErrorAnalyzer:
             return "error_message"
 
         cleaned = self._clean_sql_prediction(prediction)
-        statements = [s.strip() for s in cleaned.strip().split(";") if s.strip()]
+        statements = _split_sql_statements(cleaned)
         if len(cleaned) > 10000 or not statements:
             stat_key = "query_too_long" if len(cleaned) > 10000 else "no_output"
             self.statistics[stat_key] += 1
             return stat_key
 
-        if self._prefix_failed(statements[:-1]):
-            stat_key = "execution_error"
-            category = "execution_error"
-        else:
-            try:
-                pred_result = self.cursor.execute(statements[-1]).fetchall()
-            except sqlite3.Error as exc:
-                stat_key, category = self._classify_sqlite_error(exc)
-            except (TypeError, ValueError, MemoryError):
+        try:
+            if self._prefix_failed(statements[:-1]):
                 stat_key = "execution_error"
                 category = "execution_error"
             else:
                 try:
-                    gt_result = self._execute_query_safely(ground_truth_query)
-                except sqlite3.Error:
-                    stat_key = "execution_error"
-                    category = "execution_error"
+                    pred_result = self.cursor.execute(statements[-1]).fetchall()
+                except sqlite3.Error as exc:
+                    self._recover_transaction()
+                    stat_key, category = self._classify_sqlite_error(exc)
                 else:
-                    category = (
-                        "correct" if self._compare_results(pred_result, gt_result) else "semantic_error"
-                    )
-                    stat_key = category
+                    try:
+                        gt_result = self._execute_query_safely(ground_truth_query)
+                    except (sqlite3.Error, TypeError, ValueError, MemoryError):
+                        stat_key = "execution_error"
+                        category = "execution_error"
+                    else:
+                        category = (
+                            "correct" if self._compare_results(pred_result, gt_result) else "semantic_error"
+                        )
+                        stat_key = category
+        except (TypeError, ValueError, MemoryError):
+            self._recover_transaction()
+            stat_key = "execution_error"
+            category = "execution_error"
         self.statistics[stat_key] += 1
         return category
 
