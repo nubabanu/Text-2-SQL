@@ -246,19 +246,44 @@ def test_ground_truth_failure_is_execution_error(tmp_path: Path) -> None:
 
     gt_path = tmp_path / "gt.json"
     gt_path.write_text(
-        json.dumps([{"id": "q1", "question": "Broken?", "query": "SELECT missing FROM patients;"}]),
+        json.dumps(
+            [
+                {"id": "q1", "question": "Broken?", "query": "SELECT missing FROM patients;"},
+                {
+                    "id": "q2",
+                    "question": "Ids?",
+                    "query": "SELECT subject_id FROM patients;",
+                },
+                {
+                    "id": "q3",
+                    "question": "Gold prefix?",
+                    "query": "SELECT missing FROM patients; SELECT subject_id FROM patients;",
+                },
+            ]
+        ),
         encoding="utf-8",
     )
     pred_path = tmp_path / "pred.json"
     pred_path.write_text(
-        json.dumps({"q1": "SELECT subject_id FROM patients;"}),
+        json.dumps(
+            {
+                "q1": "SELECT subject_id FROM patients;",
+                "q2": "SELECT missing FROM patients; SELECT subject_id FROM patients;",
+                "q3": "SELECT subject_id FROM patients;",
+            }
+        ),
         encoding="utf-8",
     )
 
     analyzer = ErrorAnalyzer(str(db_path), str(gt_path), str(pred_path))
     analyzer.load_data()
     analyzer.analyze()
-    assert analyzer.statistics["execution_error"] == 1
+    analyzer.close()
+    # q1: the gold statement fails. q2: the prediction's prefix fails, even though
+    # its last statement matches the gold. q3: the gold's prefix fails.
+    assert analyzer.statistics["execution_error"] == 3
+    assert analyzer.statistics["correct"] == 0
+    assert "syntax_hallucinated_column" not in analyzer.statistics
     assert "execution_timeout" not in analyzer.statistics
 
 

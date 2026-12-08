@@ -2,7 +2,6 @@
 # Copyright (c) 2026 Zuhal Karadavut
 
 import argparse
-import contextlib
 import glob
 import json
 import os
@@ -112,22 +111,34 @@ class ErrorAnalyzer:
         if matching == len(self.ground_truth):
             print("  All ground truth queries have predictions")
 
-    def _execute_query_safely(self, query: str) -> list[tuple[Any, ...]] | None:
-        """Run ground truth. None is reserved for a query timeout.
+    def _execute_query_safely(self, query: str) -> list[tuple[Any, ...]]:
+        """Run ground truth and return the last statement's rows.
 
-        This connection sets only a lock wait (``busy_timeout``). It does not
-        set a query timeout, so a failed statement raises ``sqlite3.Error``
-        instead of returning None.
+        Earlier statements run as well. Any of them failing raises ``sqlite3.Error``.
+        This connection sets only a lock wait (``busy_timeout``). It does not set a
+        query timeout, and this method does not return None.
         """
         statements = [s.strip() for s in query.strip().split(";") if s.strip()]
         if not statements:
             raise sqlite3.Error("empty query")
 
         for stmt in statements[:-1]:
-            with contextlib.suppress(sqlite3.Error):
-                self.cursor.execute(stmt)
+            self.cursor.execute(stmt)
 
         return self.cursor.execute(statements[-1]).fetchall()
+
+    def _prefix_failed(self, statements: list[str]) -> bool:
+        """True when a statement before the answer is rejected by SQLite.
+
+        Only the last statement is the answer. A prefix that fails is still a failed
+        answer, so the caller records ``execution_error`` instead of skipping it.
+        """
+        for stmt in statements:
+            try:
+                self.cursor.execute(stmt)
+            except sqlite3.Error:
+                return True
+        return False
 
     def _compare_results(
         self,
@@ -196,32 +207,30 @@ class ErrorAnalyzer:
             self.statistics[stat_key] += 1
             return stat_key
 
-        try:
-            for stmt in statements[:-1]:
-                with contextlib.suppress(sqlite3.Error):
-                    self.cursor.execute(stmt)
-            pred_result = self.cursor.execute(statements[-1]).fetchall()
-        except sqlite3.Error as exc:
-            stat_key, category = self._classify_sqlite_error(exc)
-            self.statistics[stat_key] += 1
-            return category
-        except (TypeError, ValueError, MemoryError):
-            self.statistics["execution_error"] += 1
-            return "execution_error"
-
-        try:
-            gt_result = self._execute_query_safely(ground_truth_query)
-        except sqlite3.Error:
-            outcome = "execution_error"
+        if self._prefix_failed(statements[:-1]):
+            stat_key = "execution_error"
+            category = "execution_error"
         else:
-            if gt_result is None:
-                outcome = "execution_timeout"
-            elif self._compare_results(pred_result, gt_result):
-                outcome = "correct"
+            try:
+                pred_result = self.cursor.execute(statements[-1]).fetchall()
+            except sqlite3.Error as exc:
+                stat_key, category = self._classify_sqlite_error(exc)
+            except (TypeError, ValueError, MemoryError):
+                stat_key = "execution_error"
+                category = "execution_error"
             else:
-                outcome = "semantic_error"
-        self.statistics[outcome] += 1
-        return outcome
+                try:
+                    gt_result = self._execute_query_safely(ground_truth_query)
+                except sqlite3.Error:
+                    stat_key = "execution_error"
+                    category = "execution_error"
+                else:
+                    category = (
+                        "correct" if self._compare_results(pred_result, gt_result) else "semantic_error"
+                    )
+                    stat_key = category
+        self.statistics[stat_key] += 1
+        return category
 
     def analyze(self) -> None:
         """Categorize all predictions that have matching ground-truth entries."""
