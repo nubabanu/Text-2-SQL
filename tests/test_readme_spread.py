@@ -57,8 +57,6 @@ def test_reported_four_bit_gap_is_inside_the_three_run_spread() -> None:
     assert gap <= spread
     assert scores[("OmniSQL", "14B, Q8_0")] == 26.93
     seven_b = next(
-        precision
-        for (model, precision), score in scores.items()
-        if model == "OmniSQL" and score == 31.61
+        precision for (model, precision), score in scores.items() if model == "OmniSQL" and score == 31.61
     )
     assert "Q8_0" not in seven_b
