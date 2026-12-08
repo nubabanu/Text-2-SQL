@@ -2,48 +2,35 @@
 # Copyright (c) 2026 Zuhal Karadavut
 
 import json
-import os
-from pathlib import Path
 import sys
+from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
-import requests
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from prompts import (
-    build_benchmark_parser,
-    build_completion_payload,
-    render_prompt,
-    resolve_template,
-)
 from rag_components_vector_based import get_embedding_model
-from rag_components_with_schema_pruning import get_pruned_schema
+from resume import (
+    PRUNED_FEW_SHOT_TEMPLATE,
+    SERVER_FAILURE,
+    complete_from_args,
+    load_schema_and_benchmark,
+    parsed_benchmark_args,
+    render_pruned_prompt,
+    run_resume_loop,
+)
 
 SCHEMA_PATH = "./evaluation_data/mimic_iv.sql"
 BENCHMARK_FILE_PATH = "./evaluation_data/annotated.json"
 PREDICTION_FILE_PATH = "./input/res/prediction_rag_few_shot_similar.json"
-SERVER_URL = "http://localhost:8081/completion"
 MAX_TOKENS = 2048
 
 TRAINING_DATA_PATH = "./train_data/annotated.json"
 NUM_FEW_SHOT_EXAMPLES = 3
-
-PROMPT_TEMPLATE = """### Instruction:
-You are a SQL expert. Given a database schema and a question, your job is to write a syntactically correct SQL query. Below are some examples.
-
-### Database Schema:
-{important_tables}
-{full_schema}
-
-{few_shot_examples}
-### Question:
-{question}
-
-### SQL:
-"""
+PROMPT_TEMPLATE = PRUNED_FEW_SHOT_TEMPLATE
 
 
 def load_few_shot_examples(file_path: str) -> list[dict[str, Any]]:
@@ -94,6 +81,63 @@ def get_similar_examples(
     return [examples[int(i)] for i in top_indices]
 
 
+def similar_examples_text(
+    question: str,
+    examples: list[dict[str, Any]],
+    num_examples: int,
+    example_embeddings: np.ndarray | None,
+) -> str:
+    chosen = get_similar_examples(
+        question,
+        examples,
+        num_examples,
+        example_embeddings=example_embeddings,
+    )
+    return format_few_shot_examples(chosen)
+
+
+def open_similar_benchmark(
+    default_prediction: str,
+    template: str,
+    schema_path: str,
+    benchmark_path: str,
+    training_path: str,
+) -> tuple[Any, str, str, list[dict[str, Any]], np.ndarray | None, str, list[dict[str, Any]]]:
+    args, resolved, prediction_file = parsed_benchmark_args(default_prediction, template)
+    examples = load_few_shot_examples(training_path)
+    embeddings = encode_examples(examples)
+    loaded = load_schema_and_benchmark(schema_path, benchmark_path)
+    if loaded is None:
+        raise SystemExit(1)
+    schema, items = loaded
+    return args, resolved, prediction_file, examples, embeddings, schema, items
+
+
+def run_similar_benchmark(
+    default_prediction: str,
+    template: str,
+    schema_path: str,
+    benchmark_path: str,
+    training_path: str,
+    *,
+    build_prompt: Callable[[str, str, str, str], str],
+    max_tokens: int,
+    start_message: str | None = None,
+) -> None:
+    prepared = open_similar_benchmark(
+        default_prediction, template, schema_path, benchmark_path, training_path
+    )
+    args, resolved, prediction_file, examples, embeddings, schema, items = prepared
+
+    def generate(item: dict[str, Any]) -> str:
+        question = str(item["question"])
+        text = similar_examples_text(question, examples, NUM_FEW_SHOT_EXAMPLES, embeddings)
+        prompt = build_prompt(resolved, schema, question, text)
+        return str(complete_from_args(args, prompt, resolved, max_tokens, SERVER_FAILURE))
+
+    run_resume_loop(items, prediction_file, generate, start_message=start_message)
+
+
 def format_few_shot_examples(selected_examples: list[dict[str, Any]]) -> str:
     return "\n\n".join(
         f"### Question:\n{ex['question']}\n\n### SQL:\n{ex['query']}"
@@ -102,109 +146,20 @@ def format_few_shot_examples(selected_examples: list[dict[str, Any]]) -> str:
     )
 
 
-def run_inference_with_rag(
-    full_prompt: str,
-    *,
-    template: str = PROMPT_TEMPLATE,
-    server_url: str = SERVER_URL,
-    temperature: float = 0.0,
-) -> str:
-    payload = build_completion_payload(
-        full_prompt,
-        template=template,
-        max_tokens=MAX_TOKENS,
-        temperature=temperature,
-    )
-    try:
-        response = requests.post(server_url, json=payload, timeout=120)
-        response.raise_for_status()
-        return str(response.json()["content"]).strip()
-    except requests.exceptions.RequestException as exc:
-        print(f"Error communicating with server: {exc}")
-        return "ERROR: Failed to get response from server."
-
-
 def main() -> None:
-    if hasattr(sys.stdout, "reconfigure") and sys.stdout.encoding != "utf-8":
-        sys.stdout.reconfigure(encoding="utf-8")
+    def build_prompt(template: str, schema: str, question: str, examples: str) -> str:
+        return str(render_pruned_prompt(template, schema, question, examples=examples))
 
-    parser = build_benchmark_parser(PREDICTION_FILE_PATH)
-    args = parser.parse_args()
-    template = resolve_template(args.prompt_variant, PROMPT_TEMPLATE)
-    prediction_file = args.prediction_file
-
-    all_few_shot_examples = load_few_shot_examples(TRAINING_DATA_PATH)
-    example_embeddings = encode_examples(all_few_shot_examples)
-
-    try:
-        with open(SCHEMA_PATH, encoding="utf-8") as handle:
-            full_schema = handle.read()
-    except FileNotFoundError:
-        print(f"Error: Schema file not found at '{SCHEMA_PATH}'")
-        raise SystemExit(1) from None
-    try:
-        with open(BENCHMARK_FILE_PATH, encoding="utf-8") as handle:
-            benchmark_data = json.load(handle)
-    except FileNotFoundError:
-        print(f"Error: Benchmark file not found at '{BENCHMARK_FILE_PATH}'")
-        raise SystemExit(1) from None
-
-    predictions_dict: dict[str, str] = {}
-    if os.path.exists(prediction_file):
-        print(f"Resuming from existing prediction file: {prediction_file}")
-        try:
-            with open(prediction_file, encoding="utf-8") as handle:
-                predictions_dict = json.load(handle)
-        except (json.JSONDecodeError, FileNotFoundError):
-            predictions_dict = {}
-
-    print(f"\nStarting RAG benchmark with {NUM_FEW_SHOT_EXAMPLES} similar few-shot examples...")
-    processed_count = 0
-    for idx, item in enumerate(benchmark_data):
-        question = item.get("question")
-        item_id = item.get("id")
-        if not question or not item_id or item_id in predictions_dict:
-            continue
-
-        similar_examples = get_similar_examples(
-            question,
-            all_few_shot_examples,
-            NUM_FEW_SHOT_EXAMPLES,
-            example_embeddings=example_embeddings,
-        )
-        few_shot_examples_str = format_few_shot_examples(similar_examples)
-        pruned_schema = get_pruned_schema(full_schema, question)
-        important_tables = (
-            f"-- IMPORTANT TABLES:\n{pruned_schema}\n\n-- FULL SCHEMA:"
-            if pruned_schema
-            else "-- FULL SCHEMA:"
-        )
-
-        full_prompt = render_prompt(
-            template,
-            question=question,
-            important_tables=important_tables,
-            full_schema=full_schema,
-            examples=few_shot_examples_str,
-        )
-
-        generated_sql = run_inference_with_rag(
-            full_prompt,
-            template=template,
-            server_url=args.server_url,
-            temperature=args.temperature,
-        )
-        predictions_dict[item_id] = generated_sql
-        processed_count += 1
-        print(f"Processed {processed_count} (Total: {idx + 1}/{len(benchmark_data)}) (ID: {item_id})")
-
-        out_dir = os.path.dirname(prediction_file)
-        if out_dir:
-            os.makedirs(out_dir, exist_ok=True)
-        with open(prediction_file, "w", encoding="utf-8") as handle:
-            json.dump(predictions_dict, handle, indent=2)
-
-    print(f"Benchmark finished. Predictions saved to {prediction_file}")
+    run_similar_benchmark(
+        PREDICTION_FILE_PATH,
+        PROMPT_TEMPLATE,
+        SCHEMA_PATH,
+        BENCHMARK_FILE_PATH,
+        TRAINING_DATA_PATH,
+        build_prompt=build_prompt,
+        max_tokens=MAX_TOKENS,
+        start_message=f"\nStarting RAG benchmark with {NUM_FEW_SHOT_EXAMPLES} similar few-shot examples...",
+    )
 
 
 if __name__ == "__main__":

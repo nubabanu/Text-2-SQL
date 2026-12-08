@@ -1,25 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Zuhal Karadavut
 
-import json
-import os
-from pathlib import Path
 import sys
-
-import requests
+from pathlib import Path
+from typing import Any
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from prompts import (
-    build_benchmark_parser,
-    build_completion_payload,
-    render_prompt,
-    resolve_template,
-)
+from prompts import render_prompt
 from rag_components import get_dynamic_schema, get_few_shot_examples
+from resume import complete_prompt, load_benchmark_items, parsed_benchmark_args, run_resume_loop
 
-SERVER_URL = "http://localhost:8081/completion"
 DB_PATH = "./evaluation_data/mimic_iv.sqlite"
 FEW_SHOT_EXAMPLES_PATH = "./evaluation_data/few_shot_examples.json"
 BENCHMARK_FILE_PATH = "./evaluation_data/annotated.json"
@@ -48,83 +40,49 @@ def run_inference_with_rag(
     examples: str,
     *,
     template: str = PROMPT_TEMPLATE,
-    server_url: str = SERVER_URL,
+    server_url: str = "http://localhost:8081/completion",
     temperature: float = 0.0,
 ) -> str:
     full_prompt = render_prompt(template, question=question, schema=schema, examples=examples)
-    payload = build_completion_payload(
-        full_prompt,
-        template=template,
-        max_tokens=MAX_TOKENS,
-        temperature=temperature,
+    return str(
+        complete_prompt(
+            server_url,
+            full_prompt,
+            template=template,
+            temperature=temperature,
+            max_tokens=MAX_TOKENS,
+            failure=f"ERROR: Failed to get response from server for question: {question}",
+        )
     )
-    try:
-        response = requests.post(server_url, json=payload, timeout=120)
-        response.raise_for_status()
-        return str(response.json()["content"]).strip()
-    except requests.exceptions.RequestException as exc:
-        print(f"Error communicating with server: {exc}")
-        return f"ERROR: Failed to get response from server for question: {question}"
 
 
 def main() -> None:
-    if hasattr(sys.stdout, "reconfigure") and sys.stdout.encoding != "utf-8":
-        sys.stdout.reconfigure(encoding="utf-8")
-
-    parser = build_benchmark_parser(PREDICTION_FILE_PATH)
-    args = parser.parse_args()
-    template = resolve_template(args.prompt_variant, PROMPT_TEMPLATE)
-    prediction_file = args.prediction_file
-
+    args, template, prediction_file = parsed_benchmark_args(PREDICTION_FILE_PATH, PROMPT_TEMPLATE)
     schema_context = get_dynamic_schema(DB_PATH)
     few_shot_examples = get_few_shot_examples(FEW_SHOT_EXAMPLES_PATH)
     if not schema_context:
         print("Could not build schema context. Aborting benchmark.")
         return
-
-    try:
-        with open(BENCHMARK_FILE_PATH, encoding="utf-8") as handle:
-            benchmark_data = json.load(handle)
-    except FileNotFoundError:
-        print(f"Error: Benchmark file not found at '{BENCHMARK_FILE_PATH}'")
+    benchmark_data = load_benchmark_items(BENCHMARK_FILE_PATH)
+    if benchmark_data is None:
         return
 
-    predictions_dict: dict[str, str] = {}
-    if os.path.exists(prediction_file):
-        print(f"Resuming from existing prediction file: {prediction_file}")
-        try:
-            with open(prediction_file, encoding="utf-8") as handle:
-                predictions_dict = json.load(handle)
-        except (json.JSONDecodeError, FileNotFoundError):
-            predictions_dict = {}
-
-    print("\nStarting RAG benchmark...")
-    processed_count = 0
-    for idx, item in enumerate(benchmark_data):
-        question = item.get("question")
-        item_id = item.get("id")
-        if not question or not item_id or item_id in predictions_dict:
-            continue
-
-        generated_sql = run_inference_with_rag(
-            question,
+    def generate(item: dict[str, Any]) -> str:
+        return run_inference_with_rag(
+            str(item["question"]),
             schema_context,
             few_shot_examples,
             template=template,
             server_url=args.server_url,
             temperature=args.temperature,
         )
-        predictions_dict[item_id] = generated_sql
-        processed_count += 1
-        print(f"Processed {processed_count} (Total: {idx + 1}/{len(benchmark_data)}) (ID: {item_id})")
 
-        out_dir = os.path.dirname(prediction_file)
-        if out_dir:
-            os.makedirs(out_dir, exist_ok=True)
-        with open(prediction_file, "w", encoding="utf-8") as handle:
-            json.dump(predictions_dict, handle, indent=2)
-
-    print(f"Benchmark finished. Predictions saved to {prediction_file}")
+    run_resume_loop(
+        benchmark_data,
+        prediction_file,
+        generate,
+        start_message="\nStarting RAG benchmark...",
+    )
 
 
 if __name__ == "__main__":

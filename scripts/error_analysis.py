@@ -13,13 +13,6 @@ from pathlib import Path
 from typing import Any
 
 try:
-    import sqlparse
-
-    SQLPARSE_AVAILABLE = True
-except ImportError:
-    SQLPARSE_AVAILABLE = False
-
-try:
     from tqdm import tqdm
 
     TQDM_AVAILABLE = True
@@ -66,9 +59,6 @@ class ErrorAnalyzer:
         except sqlite3.Error as exc:
             raise ConnectionError(f"Failed to connect to database: {exc}") from exc
 
-        self.valid_tables = self._get_all_tables()
-        self.valid_columns = self._get_all_columns()
-
     def _validate_config(self) -> bool:
         required_files = {
             "Database": self.db_path,
@@ -84,21 +74,6 @@ class ErrorAnalyzer:
             return False
         return True
 
-    def _get_all_tables(self) -> set[str]:
-        self.cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
-        return {row[0].lower() for row in self.cursor.fetchall()}
-
-    def _get_all_columns(self) -> dict[str, set[str]]:
-        columns_by_table: dict[str, set[str]] = defaultdict(set)
-        for table_name in self.valid_tables:
-            try:
-                self.cursor.execute(f'PRAGMA table_info("{table_name}");')
-                columns = {row[1].lower() for row in self.cursor.fetchall()}
-                columns_by_table[table_name] = columns
-            except sqlite3.Error:
-                pass
-        return columns_by_table
-
     def load_data(self) -> None:
         try:
             with open(self.ground_truth_path, encoding="utf-8") as handle:
@@ -112,14 +87,14 @@ class ErrorAnalyzer:
                             "query": query,
                             "question": question,
                         }
-        except Exception as exc:
+        except (OSError, json.JSONDecodeError, UnicodeError, TypeError) as exc:
             print(f"Error loading ground truth: {exc}")
             return
 
         try:
             with open(self.prediction_path, encoding="utf-8") as handle:
                 self.predictions = json.load(handle)
-        except Exception as exc:
+        except (OSError, json.JSONDecodeError, UnicodeError, TypeError) as exc:
             print(f"Error loading predictions: {exc}")
             return
 
@@ -137,95 +112,22 @@ class ErrorAnalyzer:
         if matching == len(self.ground_truth):
             print("  All ground truth queries have predictions")
 
-    def _extract_tables_from_query(self, query: str) -> set[str]:
-        if SQLPARSE_AVAILABLE:
-            return self._extract_tables_sqlparse(query)
-        return self._extract_tables_regex(query)
-
-    def _extract_tables_sqlparse(self, query: str) -> set[str]:
-        try:
-            parsed = sqlparse.parse(query)
-            tables: set[str] = set()
-            for statement in parsed:
-                for token in statement.tokens:
-                    token_any: Any = token
-                    if isinstance(token, sqlparse.sql.Identifier):
-                        real_name = token_any.get_real_name()
-                        if real_name:
-                            tables.add(str(real_name).lower())
-                    elif token_any.ttype is None:
-                        self._extract_from_token(token_any, tables)
-            return tables
-        except Exception:
-            return self._extract_tables_regex(query)
-
-    def _extract_from_token(self, token: Any, tables: set[str]) -> None:
-        if hasattr(token, "tokens"):
-            for subtoken in token.tokens:
-                sub_any: Any = subtoken
-                if isinstance(subtoken, sqlparse.sql.Identifier):
-                    real_name = sub_any.get_real_name()
-                    if real_name:
-                        tables.add(str(real_name).lower())
-                elif sub_any.ttype is None:
-                    self._extract_from_token(sub_any, tables)
-
-    def _extract_tables_regex(self, query: str) -> set[str]:
-        tables: set[str] = set()
-        patterns = [
-            r"FROM\s+(\w+)(?:\s+(?:AS\s+)?(\w+))?",
-            r"JOIN\s+(\w+)(?:\s+(?:AS\s+)?(\w+))?",
-            r"INTO\s+(\w+)",
-            r"UPDATE\s+(\w+)",
-        ]
-
-        query_upper = query.upper()
-        for pattern in patterns:
-            matches = re.findall(pattern, query_upper, re.IGNORECASE)
-            for match in matches:
-                table_name = match[0] if isinstance(match, tuple) else match
-                if table_name:
-                    tables.add(table_name.lower())
-
-        return tables
-
-    def _extract_columns_from_query(self, query: str) -> set[str]:
-        columns: set[str] = set()
-        patterns = [
-            r"SELECT\s+(.*?)\s+FROM",
-            r"WHERE\s+(?:[\w.]+\.)?(\w+)\s*[=<>!]",
-            r"GROUP\s+BY\s+([\w.,\s]+)",
-            r"ORDER\s+BY\s+([\w.,\s]+)",
-            r"ON\s+(?:[\w.]+\.)?(\w+)\s*=",
-        ]
-
-        ignored = {"from", "where", "by", "as", "on", "and", "or", "*", "distinct"}
-        for pattern in patterns:
-            matches = re.findall(pattern, query, re.IGNORECASE | re.DOTALL)
-            for match in matches:
-                for raw_part in match.split(","):
-                    part = raw_part.split(".")[-1] if "." in raw_part else raw_part
-                    tokens = re.sub(r"[()]", "", part.strip()).split()
-                    if tokens:
-                        col = tokens[-1]
-                        if col and col.lower() not in ignored:
-                            columns.add(col.lower())
-
-        return columns
-
     def _execute_query_safely(self, query: str) -> list[tuple[Any, ...]] | None:
-        try:
-            statements = [s.strip() for s in query.strip().split(";") if s.strip()]
-            if not statements:
-                return None
+        """Run ground truth. None is reserved for a query timeout.
 
-            for stmt in statements[:-1]:
-                with contextlib.suppress(sqlite3.Error):
-                    self.cursor.execute(stmt)
+        This connection sets only a lock wait (``busy_timeout``). It does not
+        set a query timeout, so a failed statement raises ``sqlite3.Error``
+        instead of returning None.
+        """
+        statements = [s.strip() for s in query.strip().split(";") if s.strip()]
+        if not statements:
+            raise sqlite3.Error("empty query")
 
-            return self.cursor.execute(statements[-1]).fetchall()
-        except Exception:
-            return None
+        for stmt in statements[:-1]:
+            with contextlib.suppress(sqlite3.Error):
+                self.cursor.execute(stmt)
+
+        return self.cursor.execute(statements[-1]).fetchall()
 
     def _compare_results(
         self,
@@ -303,17 +205,21 @@ class ErrorAnalyzer:
             stat_key, category = self._classify_sqlite_error(exc)
             self.statistics[stat_key] += 1
             return category
-        except Exception:
+        except (TypeError, ValueError, MemoryError):
             self.statistics["execution_error"] += 1
             return "execution_error"
 
-        gt_result = self._execute_query_safely(ground_truth_query)
-        if gt_result is None:
-            outcome = "execution_timeout"
-        elif self._compare_results(pred_result, gt_result):
-            outcome = "correct"
+        try:
+            gt_result = self._execute_query_safely(ground_truth_query)
+        except sqlite3.Error:
+            outcome = "execution_error"
         else:
-            outcome = "semantic_error"
+            if gt_result is None:
+                outcome = "execution_timeout"
+            elif self._compare_results(pred_result, gt_result):
+                outcome = "correct"
+            else:
+                outcome = "semantic_error"
         self.statistics[outcome] += 1
         return outcome
 
@@ -390,10 +296,8 @@ class ErrorAnalyzer:
         semantic_errors = self.statistics.get("semantic_error", 0)
         no_output = self.statistics.get("no_output", 0) + self.statistics.get("error_message", 0)
         correct = self.statistics.get("correct", 0)
-        execution_errors = (
-            self.statistics.get("execution_error", 0)
-            + self.statistics.get("execution_timeout", 0)
-            + self.statistics.get("query_too_long", 0)
+        execution_errors = self.statistics.get("execution_error", 0) + self.statistics.get(
+            "query_too_long", 0
         )
 
         denom = max(total, 1)
@@ -416,7 +320,6 @@ class ErrorAnalyzer:
         report.append(
             f"Execution errors:               {execution_errors:>5} ({execution_errors / denom * 100:>5.1f}%)"
         )
-        report.append(f"  - Timeout:                    {self.statistics.get('execution_timeout', 0):>5}")
         report.append(f"  - Query too long:             {self.statistics.get('query_too_long', 0):>5}")
         report.extend(["", "EXAMPLE ERRORS BY CATEGORY", "-" * 80, ""])
 
@@ -557,7 +460,7 @@ def analyze_all_results(db_path: str, ground_truth_path: str, base_dir: str, sav
 
             success_count += 1
             print(f"\nAnalysis complete - Accuracy: {accuracy:.2f}% ({correct}/{total})")
-        except Exception as exc:
+        except (OSError, sqlite3.Error, json.JSONDecodeError, ValueError, TypeError, RuntimeError) as exc:
             print(f"\nFailed: {exc}")
             results_summary.append({"file": rel_path, "error": str(exc)})
 

@@ -28,7 +28,7 @@ def get_dynamic_schema(db_path: str) -> str:
 
         print(f"Dynamically retrieved schema for {len(tables)} tables.")
         return "\n\n".join(schema_statements)
-    except Exception as exc:
+    except sqlite3.Error as exc:
         print(f"Failed to retrieve dynamic schema: {exc}")
         return ""
 
@@ -49,6 +49,6 @@ def get_few_shot_examples(examples_path: str, k: int = 3) -> str:
 
         print(f"Loaded {len(formatted_examples)} few-shot examples.")
         return "\n\n".join(formatted_examples)
-    except Exception as exc:
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         print(f"ERROR: Could not load few-shot examples from '{examples_path}': {exc}")
         return ""

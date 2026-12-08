@@ -34,6 +34,8 @@ def main() -> None:
     tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL_NAME, trust_remote_code=True)
     tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "right"
+    if tokenizer.pad_token is None or tokenizer.padding_side != "right":
+        raise RuntimeError("tokenizer padding was not configured")
 
     model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
     lora_config = LoraConfig(
